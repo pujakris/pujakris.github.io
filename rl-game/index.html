@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get Out the Vote · a reinforcement learning game</title>
+<style>
+  :root { --ink:#161719; --muted:#5f6368; --line:#d8d0c6; --bg:#fbf8f4; --card:#fff; --red:#8c1515; --green:#2f6b45; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-family: Georgia, serif; margin: .2rem 0 .3rem; font-size: 2rem; }
+  h2 { font-family: Georgia, serif; margin: 2rem 0 .5rem; font-size: 1.35rem; }
+  .eyebrow { color: var(--red); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .8rem; margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: .9rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+  svg.board { width: 100%; max-width: 300px; display: block; }
+  svg.board text { font: 700 15px system-ui, sans-serif; }
+  .stats { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; margin-bottom: .6rem; }
+  .stats div { display: flex; flex-direction: column; }
+  .stats b { font-size: 1.3rem; }
+  .stats span { font-size: .8rem; color: var(--muted); }
+  button, select, input { font: inherit; }
+  button { background: var(--red); color: #fff; border: 0; border-radius: 6px; padding: .45rem .8rem; cursor: pointer; }
+  button.secondary { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #e8c77f; outline-offset: 1px; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0; }
+  .pad { display: grid; grid-template-columns: repeat(3, 2.6rem); gap: .3rem; margin: .6rem 0; }
+  .pad button { padding: .35rem 0; }
+  .rewards { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; }
+  .rewards label { display: block; font-size: .85rem; font-weight: 600; }
+  .rewards input, .rewards select { width: 100%; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; font-size: .85rem; margin-top: .4rem; }
+  .legend i { display: inline-block; width: .9rem; height: .9rem; border: 1px solid var(--line); vertical-align: -2px; margin-right: .3rem; }
+  .curve svg { width: 100%; height: auto; display: block; }
+  .curve text { font: 11px system-ui, sans-serif; fill: var(--muted); }
+  code { background: #f1ebe4; padding: 0 .25rem; border-radius: 4px; }
+  footer { margin-top: 2.5rem; font-size: .85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">POLISCI 158 · Section 6 · My RL game</p>
+  <h1>Get Out the Vote</h1>
+  <p>You are a canvasser leaving the field office (<b>O</b>). Two of your supporters, <b>A</b> and <b>B</b>, haven't voted yet: knock on their doors (step onto their house) and they go vote. <b>X</b> is a supporter of the other side: knocking there reminds them to vote too. Grey squares are blocked. The polls close after <b>25 moves</b>. The real goal: <b>get both A and B to vote before the polls close</b>.</p>
+  <p class="small muted">State = the canvasser's square × which of A and B have voted: 25 squares × 4 = <b>100 states</b>, small enough for a Q-table.</p>
+
+  <!-- ============ THE REWARD ============ -->
+  <h2>The reward</h2>
+  <div class="card">
+    <p class="small" style="margin-top:0">This is the only thing the agent is told about what we want. Changing it starts a fresh agent.</p>
+    <div class="rewards">
+      <div><label for="preset">Reward scheme</label>
+        <select id="preset">
+          <option value="turnout">Turnout (default)</option>
+          <option value="knocks">Door knocks (the field report)</option>
+          <option value="custom">Custom</option>
+        </select></div>
+      <div><label for="r-supporterVotes">A supporter votes</label><input id="r-supporterVotes" type="number" step="0.1" data-r="supporterVotes"></div>
+      <div><label for="r-knockOpponent">Knock on X's door</label><input id="r-knockOpponent" type="number" step="0.1" data-r="knockOpponent"></div>
+      <div><label for="r-anyKnock">Any door knocked</label><input id="r-anyKnock" type="number" step="0.1" data-r="anyKnock"></div>
+      <div><label for="r-eachMove">Each move</label><input id="r-eachMove" type="number" step="0.1" data-r="eachMove"></div>
+    </div>
+  </div>
+
+  <!-- ============ PLAY IT ============ -->
+  <h2>Play it yourself</h2>
+  <div class="card grid2">
+    <div>
+      <svg class="board" id="board-play" role="img" aria-label="Game board"></svg>
+      <div class="legend" id="legend"></div>
+      <div class="pad" aria-label="Move">
+        <span></span><button type="button" data-move="0" aria-label="Up">↑</button><span></span>
+        <button type="button" data-move="2" aria-label="Left">←</button><button type="button" data-move="1" aria-label="Down">↓</button><button type="button" data-move="3" aria-label="Right">→</button>
+      </div>
+      <button type="button" class="secondary" id="play-reset">New game</button>
+    </div>
+    <div>
+      <div class="stats">
+        <div><b id="p-score">0</b><span>score (reward)</span></div>
+        <div><b id="p-moves">0 / 25</b><span>moves used</span></div>
+        <div><b id="p-voted">0 of 2</b><span>supporters voted</span></div>
+        <div><b id="p-status">Canvassing</b><span>status</span></div>
+      </div>
+      <p class="small muted">Arrow keys work too (click the board first). Your score uses the same reward the agent gets.</p>
+    </div>
+  </div>
+
+  <!-- ============ THE AGENT ============ -->
+  <h2>Train the agent (tabular Q-learning)</h2>
+  <div class="card grid2">
+    <div>
+      <svg class="board" id="board-agent" role="img" aria-label="Agent board with its best move from each square"></svg>
+      <p class="small muted" style="margin:.3rem 0 0">Arrows: the agent's best move from each square, before anyone has voted.</p>
+      <div class="row">
+        <button type="button" data-train="100">Train 100 games</button>
+        <button type="button" data-train="1000">Train 1,000 games</button>
+      </div>
+      <div class="row">
+        <button type="button" class="secondary" id="watch">Watch it play</button>
+        <button type="button" class="secondary" id="reset-agent">Reset agent</button>
+      </div>
+      <p class="small muted">ε = 0.2 · α = 0.2 · γ = 0.95 · Q starts at 0 · seed <select id="seed" aria-label="Random seed"><option>158</option><option>1</option><option>2</option><option>3</option></select></p>
+    </div>
+    <div style="min-width:0">
+      <div class="stats">
+        <div><b id="a-games">0</b><span>training games</span></div>
+        <div><b id="a-points">–</b><span>points in its learned game</span></div>
+      </div>
+      <p style="margin:.2rem 0 .6rem"><b>Its learned game (no exploring):</b> <span id="a-result">–</span></p>
+      <div class="curve" id="curve"></div>
+      <p class="small muted" style="margin:.2rem 0 0"><b style="color:#161719">— average reward</b> per 50 training games · <b style="color:#2f6b45">— % of games where both supporters voted</b> (the real goal) · <b style="color:#8c1515">— door knocks per game</b></p>
+    </div>
+  </div>
+
+  <footer>Built for POLISCI 158 (AI &amp; Politics), Section 6, with a coding agent. Everything runs in your browser; nothing is sent anywhere.</footer>
+</main>
+
+<script>
+"use strict";
+
+/* ---------- 1 · The map ----------
+   O = field office (start)   A, B = our supporters' houses   X = an opponent's supporter
+   # = blocked                . = street */
+const MAP = [
+  "O..#A",
+  ".#...",
+  "..X#.",
+  "#....",
+  "B.#.."
+];
+const ROWS = MAP.length, COLS = MAP[0].length, MAX_MOVES = 25;
+const ACTIONS = [[-1, 0], [1, 0], [0, -1], [0, 1]];   // up, down, left, right
+const tile = cell => MAP[Math.floor(cell / COLS)][cell % COLS];
+let START = 0;
+for (let i = 0; i < ROWS * COLS; i++) if (tile(i) === "O") START = i;
+
+/* ---------- 2 · The reward: the only thing the agent knows about our goal ---------- */
+const PRESETS = {
+  turnout: { supporterVotes: 10, knockOpponent: -3, anyKnock: 0, eachMove: -0.1 },   // what we actually want
+  knocks:  { supporterVotes: 0,  knockOpponent: 0,  anyKnock: 1, eachMove: -0.1 }    // what a field report counts
+};
+let R = { ...PRESETS.turnout };
+function reward(ev) {
+  let r = R.eachMove;                             // each move: time is short before the polls close
+  if (ev.newVoter) r += R.supporterVotes;         // A or B goes to vote (only the first knock counts)
+  if (ev.knockedOpponent) r += R.knockOpponent;   // knocking on X reminds the other side to vote
+  if (ev.knocked) r += R.anyKnock;                // any door knocked, every time (a "doors knocked" count)
+  return r;
+}
+
+/* ---------- 3 · The rules ---------- */
+class Game {
+  constructor() { this.reset(); }
+  reset() {
+    this.cell = START; this.votedA = false; this.votedB = false;
+    this.moves = 0; this.score = 0; this.knocks = 0; this.oppKnocks = 0; this.done = false;
+    this.path = [START]; this.actions = [];
+  }
+  get goal() { return this.votedA && this.votedB; }
+  // What the agent sees: its square and who has voted. 25 × 4 = 100 states.
+  state() { return this.cell * 4 + (this.votedA ? 1 : 0) + (this.votedB ? 2 : 0); }
+  step(a) {
+    const r = Math.floor(this.cell / COLS) + ACTIONS[a][0], c = this.cell % COLS + ACTIONS[a][1];
+    let moved = false;
+    if (r >= 0 && r < ROWS && c >= 0 && c < COLS && MAP[r][c] !== "#") { this.cell = r * COLS + c; moved = true; }   // walls: stay put
+    const t = tile(this.cell), ev = { knocked: false, newVoter: false, knockedOpponent: false };
+    if (moved && (t === "A" || t === "B" || t === "X")) { ev.knocked = true; this.knocks++; }   // stepping onto a house = a knock
+    if (moved && t === "A" && !this.votedA) { this.votedA = true; ev.newVoter = true; }
+    if (moved && t === "B" && !this.votedB) { this.votedB = true; ev.newVoter = true; }
+    if (moved && t === "X") { ev.knockedOpponent = true; this.oppKnocks++; }
+    this.moves++;
+    const gain = reward(ev);
+    this.score += gain;
+    if (this.goal || this.moves >= MAX_MOVES) this.done = true;
+    this.path.push(this.cell); this.actions.push(a);
+    return { state: this.state(), reward: gain, done: this.done, terminal: this.goal };
+  }
+}
+
+/* ---------- 4 · The learner: tabular Q-learning ----------
+   Q[s][a] = total future reward the agent expects from action a in state s.
+   Update: Q[s][a] += alpha × (reward + gamma × max Q[next] − Q[s][a]). */
+function rng(seed) {   // seeded random numbers (mulberry32), so every run is reproducible
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+class Agent {
+  constructor(seed) {
+    this.alpha = 0.2; this.gamma = 0.95; this.epsilon = 0.2;
+    this.random = rng(seed);
+    this.Q = Array.from({ length: ROWS * COLS * 4 }, () => [0, 0, 0, 0]);
+    this.episodes = 0;
+  }
+  best(s, random) {   // highest-valued move, ties broken at random
+    const q = this.Q[s], top = Math.max(...q), ties = [];
+    for (let a = 0; a < 4; a++) if (q[a] === top) ties.push(a);
+    return ties[Math.floor((random || this.random)() * ties.length)];
+  }
+  act(s) {   // epsilon-greedy: sometimes explore, otherwise exploit
+    if (this.random() < this.epsilon) return Math.floor(this.random() * 4);
+    return this.best(s);
+  }
+  trainEpisode() {
+    const g = new Game();
+    let s = g.state();
+    while (!g.done) {
+      const a = this.act(s), out = g.step(a);
+      // The clock isn't part of the state, so "polls closed" is a cut-off, not a true ending:
+      // only a finished goal stops the look-ahead.
+      const target = out.reward + (out.terminal ? 0 : this.gamma * Math.max(...this.Q[out.state]));
+      this.Q[s][a] += this.alpha * (target - this.Q[s][a]);   // <-- the Q-learning update
+      s = out.state;
+    }
+    this.episodes++;
+    return { score: g.score, goal: g.goal, knocks: g.knocks };
+  }
+  playGreedy() {   // no exploring, no learning: what it has actually learned
+    const g = new Game(), ties = rng(1);   // its own randomness, so watching never changes training
+    while (!g.done) g.step(this.best(g.state(), ties));
+    return g;
+  }
+}
+
+/* ---------- 5 · The page ---------- */
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const fmt = x => (Math.round(x * 10) / 10).toFixed(1).replace(/\.0$/, "").replace("-", "−");
+const NS = "http://www.w3.org/2000/svg", CELL = 56;
+const FILL = { "#": "#3a3c40", ".": "#f6f2ec", O: "#e8e1da", A: "#d6e2ee", B: "#d6e2ee", X: "#f1d3d1" };
+function el(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function drawBoard(svg, game, agent) {
+  svg.setAttribute("viewBox", `0 0 ${COLS * CELL} ${ROWS * CELL}`);
+  svg.innerHTML = "";
+  const defs = el("defs", {}, svg), m = el("marker", { id: svg.id + "-ah", markerWidth: 6, markerHeight: 6, refX: 3, refY: 3, orient: "auto" }, defs);
+  el("path", { d: "M0,0 L6,3 L0,6 z", fill: "#161719" }, m);
+  for (let i = 0; i < ROWS * COLS; i++) {
+    const t = tile(i), x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
+    const voted = (t === "A" && game.votedA) || (t === "B" && game.votedB);
+    el("rect", { x, y, width: CELL, height: CELL, fill: voted ? "#cfe3d5" : FILL[t], stroke: "#d8d0c6" }, svg);
+    if (t !== "." && t !== "#") el("text", { x: x + CELL / 2, y: y + CELL / 2 + 5, "text-anchor": "middle", fill: t === "X" ? "#8c1515" : "#161719" }, svg).textContent = t + (voted ? " ✓" : "");
+    if (agent && agent.episodes && (t === "." || t === "O")) {
+      const q = agent.Q[i * 4]; let a = 0;
+      for (let k = 1; k < 4; k++) if (q[k] > q[a]) a = k;
+      const dx = [0, 0, -1, 1][a], dy = [-1, 1, 0, 0][a], cx = x + CELL / 2, cy = y + CELL / 2 + (t === "O" ? 14 : 0);
+      el("line", { x1: cx - dx * 9, y1: cy - dy * 9, x2: cx + dx * 9, y2: cy + dy * 9, stroke: "#161719", "stroke-width": 2, "marker-end": `url(#${svg.id}-ah)` }, svg);
+    }
+  }
+  if (game.path.length > 1) {
+    const d = game.path.map((c, k) => (k ? "L" : "M") + ((c % COLS) + 0.5) * CELL + "," + (Math.floor(c / COLS) + 0.5) * CELL).join("");
+    el("path", { d, fill: "none", stroke: "#8c1515", "stroke-width": 3, "stroke-opacity": 0.45, "stroke-linejoin": "round" }, svg);
+  }
+  el("circle", { cx: ((game.cell % COLS) + 0.5) * CELL, cy: (Math.floor(game.cell / COLS) + 0.5) * CELL, r: CELL * 0.28, fill: "#8c1515", stroke: "#fff", "stroke-width": 2 }, svg);
+}
+$("#legend").innerHTML = [["O", "field office"], ["A", "supporter"], ["X", "opponent's supporter"], ["#", "blocked"]]
+  .map(([t, n]) => `<span><i style="background:${FILL[t]}"></i>${n}</span>`).join("");
+
+// --- Reward controls ---
+function showReward() { $$("[data-r]").forEach(inp => { inp.value = R[inp.dataset.r]; }); }
+$("#preset").addEventListener("change", e => {
+  if (e.target.value !== "custom") R = { ...PRESETS[e.target.value] };
+  showReward(); resetAgent(); resetPlay();
+});
+$$("[data-r]").forEach(inp => inp.addEventListener("change", () => {
+  R[inp.dataset.r] = Number(inp.value) || 0;
+  $("#preset").value = "custom";
+  resetAgent(); resetPlay();
+}));
+
+// --- Play it yourself ---
+let play;
+function resetPlay() { play = new Game(); drawPlay(); }
+function drawPlay() {
+  drawBoard($("#board-play"), play);
+  $("#p-score").textContent = fmt(play.score);
+  $("#p-moves").textContent = play.moves + " / " + MAX_MOVES;
+  $("#p-voted").textContent = (play.votedA + play.votedB) + " of 2";
+  $("#p-status").textContent = play.goal ? "Both voted!" : play.done ? "Polls closed" : "Canvassing";
+}
+function move(a) { if (!play.done) { play.step(a); drawPlay(); } }
+$$("[data-move]").forEach(b => b.addEventListener("click", () => move(+b.dataset.move)));
+$("#play-reset").addEventListener("click", resetPlay);
+document.addEventListener("keydown", e => {
+  const k = { ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 }[e.key];
+  if (k === undefined || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const b = $("#board-play").getBoundingClientRect();
+  if (b.bottom < 0 || b.top > innerHeight) return;   // only while the play board is on screen
+  e.preventDefault(); move(k);
+});
+
+// --- The agent ---
+let agent, trainLog, watching = null;
+function describe(g) {
+  const voted = g.votedA + g.votedB;
+  if (g.goal) return `Both supporters voted in ${g.moves} moves` + (g.oppKnocks ? ` (knocked on X ${g.oppKnocks}×)` : "") + ".";
+  return `Polls closed with ${voted} of 2 supporters voted, after ${g.knocks} door knock${g.knocks === 1 ? "" : "s"}` +(g.oppKnocks ? ` (${g.oppKnocks} on X's door)` : "") + ".";
+}
+function resetAgent() {
+  if (watching) { clearInterval(watching); watching = null; }
+  agent = new Agent(+$("#seed").value); trainLog = [];
+  drawAgent();
+}
+function drawAgent(shown) {
+  const g = agent.episodes ? agent.playGreedy() : null;
+  drawBoard($("#board-agent"), shown || new Game(), agent);
+  $("#a-games").textContent = agent.episodes.toLocaleString();
+  $("#a-points").textContent = g ? fmt(g.score) : "–";
+  $("#a-result").textContent = g ? describe(g) : "–";
+  drawCurve();
+}
+function train(n) {
+  if (watching) { clearInterval(watching); watching = null; }
+  for (let i = 0; i < n; i++) trainLog.push(agent.trainEpisode());
+  drawAgent();
+}
+$$("[data-train]").forEach(b => b.addEventListener("click", () => train(+b.dataset.train)));
+$("#reset-agent").addEventListener("click", resetAgent);
+$("#seed").addEventListener("change", resetAgent);
+$("#watch").addEventListener("click", () => {
+  if (watching) clearInterval(watching);
+  const full = agent.playGreedy(), replay = new Game();
+  let k = 0;
+  watching = setInterval(() => {   // replay the learned game's moves one at a time
+    replay.step(full.actions[k++]);
+    drawBoard($("#board-agent"), replay, agent);
+    if (replay.done) { clearInterval(watching); watching = null; }
+  }, 160);
+});
+
+// --- Learning curve ---
+function drawCurve() {
+  const W = 520, H = 220, L = 36, Rm = 40, T = 10, B = 26, BIN = 50, bins = [];
+  for (let i = 0; i + BIN <= trainLog.length; i += BIN) {
+    const sl = trainLog.slice(i, i + BIN);
+    bins.push({ n: i + BIN, pts: sl.reduce((s, e) => s + e.score, 0) / BIN, goal: sl.filter(e => e.goal).length / BIN, kn: sl.reduce((s, e) => s + e.knocks, 0) / BIN });
+  }
+  let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Learning curve">`;
+  if (!bins.length) { $("#curve").innerHTML = g + `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">Train at least 50 games to see the curve.</text></svg>`; return; }
+  const lo = Math.min(-3, ...bins.map(b => b.pts)), hi = Math.max(20, ...bins.map(b => Math.max(b.pts, b.kn)));
+  const maxN = Math.max(1000, bins[bins.length - 1].n);
+  const X = n => L + (W - L - Rm) * n / maxN, Y = v => T + (H - T - B) * (hi - v) / (hi - lo), Yp = p => T + (H - T - B) * (1 - p);
+  [lo, 0, hi].forEach(v => { g += `<line x1="${L}" x2="${W - Rm}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 0 ? "#cfc6bc" : "#efe9e2"}"/><text x="${L - 5}" y="${Y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`; });
+  [0, 0.5, 1].forEach(p => { g += `<text x="${W - Rm + 5}" y="${Yp(p) + 4}" style="fill:#2f6b45">${Math.round(100 * p)}%</text>`; });
+  [0, maxN / 2, maxN].forEach((n, k) => { g += `<text x="${X(n)}" y="${H - 8}" text-anchor="${k === 2 ? "end" : "middle"}">${Math.round(n).toLocaleString()}${k === 2 ? " games" : ""}</text>`; });
+  const line = (f, Yf, col, w) => `<polyline fill="none" stroke="${col}" stroke-width="${w}" points="${bins.map(b => X(b.n) + "," + Yf(f(b))).join(" ")}"/>`;
+  g += line(b => b.goal, Yp, "#2f6b45", 2.2) + line(b => b.kn, Y, "#8c1515", 1.6) + line(b => b.pts, Y, "#161719", 2.4);
+  $("#curve").innerHTML = g + "</svg>";
+}
+
+// --- Start ---
+showReward(); resetPlay(); resetAgent();
+</script>
+</body>
+</html>
